@@ -25,7 +25,7 @@ export function seedState() {
       updatedAt: now,
     },
     categories: [
-      cat('cours', 'Cours', '#5b5bd6', 'cours'),
+      cat('cours', 'Cours', '#64748b', 'cours'),
       cat('examen', 'Examens & CC', '#e5484d', 'examen'),
       cat('revision', 'Révisions', '#2f9e66', 'revision'),
       cat('sport', 'Sport', '#f76b15', 'sport'),

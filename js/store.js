@@ -5,7 +5,7 @@ import { addDays, dateOf, dow, dt, durMin, toMin, timeOf, uid, norm } from './ut
 export const KEY = 'mon-planning-v1';
 export const COLLS = ['categories', 'subjects', 'habits', 'goals', 'tasks', 'events'];
 // un nouvel appareil (données vierges) n'a rien à nettoyer
-const FRESH_MIGRATED = 2;
+const FRESH_MIGRATED = 3;
 
 export const S = { data: null, undo: [], ui: { page: 'calendar', view: 'week', date: null, dayGrid: false, filter: {} }, hooks: { saved: [], changed: [] }, saveError: false };
 
@@ -44,6 +44,12 @@ function migrate(d) {
     const used = new Set([...d.events.map(e => e.subject), ...d.tasks.map(t => t.subject)].filter(Boolean));
     d.subjects = d.subjects.filter(s => { if (used.has(s.id)) return true; d.deleted[s.id] = now; return false; });
     d.migrated = 2;
+  }
+  if ((d.migrated || 0) < 3) {
+    // cours en gris-bleu uni (hachuré), pour les distinguer des créneaux à toi
+    const c = d.categories.find(x => x.id === 'cours');
+    if (c && c.color === '#5b5bd6') { c.color = '#64748b'; c.updatedAt = Date.now(); }
+    d.migrated = 3;
   }
 }
 
@@ -90,8 +96,8 @@ export function setSetting(k, v) { S.data.settings[k] = v; S.data.settings.updat
 export const catById = id => S.data.categories.find(c => c.id === id) || S.data.categories.find(c => c.id === 'autre');
 export const kindOf = ev => (catById(ev.cat) || {}).kind || 'autre';
 export const subjById = id => S.data.subjects.find(s => s.id === id);
-// cours et révisions prennent la couleur de la matière, le reste celle de la catégorie
-export const colorOf = ev => { const k = kindOf(ev), s = ev.subject && subjById(ev.subject); return s && (k === 'cours' || k === 'revision') ? s.color : (catById(ev.cat) || {}).color || '#888'; };
+// les révisions prennent la couleur de la matière ; les cours, une seule couleur (celle de la catégorie Cours)
+export const colorOf = ev => { const k = kindOf(ev), s = ev.subject && subjById(ev.subject); return s && k === 'revision' ? s.color : (catById(ev.cat) || {}).color || '#888'; };
 
 export function subjectFor(name, create = true) {
   const n = norm(name); if (!n) return '';

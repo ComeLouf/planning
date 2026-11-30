@@ -1,6 +1,6 @@
 // Vues du calendrier (jour / check-liste, 3 jours, semaine, mois, liste) et glisser-déposer.
 import { S, occurrences, occByKey, kindOf, colorOf, catById, subjById, commit, moveOcc, setStatus } from './store.js';
-import { esc, pad, addDays, dow, weekStart, diffDays, dateOf, timeOf, absMin, dt, durMin, todayKey, nowMin, nowDT, snap, fromMin, DOW, DOWL, MONTHS, MON3, cap, fmtDate, parseD, isoWeek, ICON } from './util.js';
+import { esc, pad, addDays, dow, weekStart, diffDays, dateOf, timeOf, absMin, dt, durMin, todayKey, nowMin, nowDT, snap, fromMin, DOW, DOWL, MONTHS, MON3, cap, fmtDate, fmtH, relDays, parseD, isoWeek, ICON } from './util.js';
 import { openEventEditor, newEventAt } from './editors.js';
 import { toast } from './ui.js';
 
@@ -12,6 +12,30 @@ export const occTitle = ev => {
 };
 export const isMissed = o => o.ev.kind !== 'course' && !o.status && o.end < nowDT() && ACTIONABLE.includes(kindOf(o.ev));
 const visible = o => S.ui.filter[o.ev.cat] !== false;
+
+// ce qui demande ton attention : examens dans les 7 jours, tâches en retard ou à rendre, révisions manquées
+export function urgentItems() {
+  const today = todayKey(), now = nowDT(), out = [];
+  const occ = occurrences(addDays(today, -14), addDays(today, 8));
+  for (const o of occ) {
+    if (kindOf(o.ev) !== 'examen' || o.date < today || o.status === 'skipped' || o.end < now) continue;
+    const n = diffDays(today, o.date), s = o.ev.subject;
+    const rev = s ? occ.filter(x => kindOf(x.ev) === 'revision' && x.ev.subject === s && x.date <= o.date && x.status !== 'skipped') : [];
+    const done = rev.filter(x => x.status === 'done').reduce((a, x) => a + durMin(x.start, x.end), 0);
+    const planned = rev.filter(x => x.start >= now).reduce((a, x) => a + durMin(x.start, x.end), 0);
+    out.push({ lvl: n <= 2 || (!done && !planned) ? 'crit' : 'warn', date: o.date, go: { day: o.date },
+      html: `<b>${esc(occTitle(o.ev))}</b> ${relDays(o.date)} à ${timeOf(o.start)} · ${s ? `${fmtH(done)} révisées, ${fmtH(planned)} prévues d’ici là` : 'aucune matière liée'}${!done && !planned && s ? ' — rien de prévu !' : ''}` });
+  }
+  for (const t of S.data.tasks) {
+    if (t.status === 'done' || !t.due) continue;
+    const n = diffDays(today, t.due);
+    if (n < 0) out.push({ lvl: 'crit', date: t.due, go: { page: 'tasks' }, html: `<b>${esc(t.title)}</b> : en retard depuis le ${fmtDate(t.due)}, pas marqué comme fait.` });
+    else if (n <= 2) out.push({ lvl: n === 0 ? 'crit' : 'warn', date: t.due, go: { page: 'tasks' }, html: `<b>${esc(t.title)}</b> à rendre ${relDays(t.due)}${t.eventId ? '' : ' · pas encore planifié'}.` });
+  }
+  const missed = occ.filter(o => o.date >= addDays(today, -3) && isMissed(o));
+  if (missed.length) out.push({ lvl: 'warn', date: today, go: { view: 'day' }, html: `<b>${missed.length} séance${missed.length > 1 ? 's' : ''} passée${missed.length > 1 ? 's' : ''} pas cochée${missed.length > 1 ? 's' : ''}</b> ces 3 derniers jours : coche-les si c’est fait, sinon replanifie.` });
+  return out.sort((a, b) => (a.lvl === b.lvl ? 0 : a.lvl === 'crit' ? -1 : 1) || (a.date < b.date ? -1 : 1));
+}
 
 export function periodDays() {
   const v = S.ui.view, d = S.ui.date;
@@ -82,7 +106,11 @@ function renderGrid(el, days) {
   const head = days.map(d => {
     const study = occ.filter(o => o.date === d && kindOf(o.ev) === 'revision').reduce((a, o) => a + durMin(o.start, o.end), 0);
     const pct = Math.min(100, Math.round(study / Math.max(1, set.maxStudy) * 100));
-    return `<div class="gh-cell ${d === today ? 'today' : ''} ${dow(d) >= 5 ? 'weekend' : ''}" data-day="${d}"><div class="dow">${DOW[dow(d)]}</div><div class="num">${parseD(d).getDate()}</div><div class="load" title="Révisions : ${Math.round(study / 6) / 10} h"><i style="width:${pct}%"></i></div></div>`;
+    // échéances du jour : examens et tâches à rendre
+    const flags = [...occ.filter(o => o.date === d && kindOf(o.ev) === 'examen' && o.status !== 'skipped').map(o => occTitle(o.ev)),
+      ...S.data.tasks.filter(t => t.due === d && t.status !== 'done').map(t => t.title)];
+    return `<div class="gh-cell ${d === today ? 'today' : ''} ${dow(d) >= 5 ? 'weekend' : ''}" data-day="${d}"><div class="dow">${DOW[dow(d)]}</div><div class="num">${parseD(d).getDate()}</div><div class="load" title="Révisions : ${Math.round(study / 6) / 10} h"><i style="width:${pct}%"></i></div>
+      ${flags.slice(0, compact ? 1 : 2).map(f => `<span class="dlpill" title="${esc(f)}">⚑ ${esc(f)}</span>`).join('')}${flags.length > (compact ? 1 : 2) ? `<span class="dlpill more">+${flags.length - (compact ? 1 : 2)}</span>` : ''}</div>`;
   }).join('');
   const hours = Array.from({ length: nH }, (_, i) => `<div>${i ? pad(H0 + i) + ':00' : ''}</div>`).join('');
   const nowTop = (nm - H0 * 60) / 60 * hourH;
@@ -110,7 +138,8 @@ function evBlock(x, hourH, H0, compact, conflicts) {
   const o = x.o, ev = o.ev, k = kindOf(ev);
   const top = (x.s - H0 * 60) / 60 * hourH, h = Math.max(compact ? 11 : 15, (x.e - x.s) / 60 * hourH - 1);
   const course = ev.kind === 'course';
-  const cls = ['ev', course ? 'course' : '', ev.kind === 'auto' ? 'auto' : '', k === 'marge' ? 'soft' : '', o.status === 'done' ? 'done' : '',
+  const soonExam = k === 'examen' && o.date >= todayKey() && diffDays(todayKey(), o.date) <= 7 && o.status !== 'done';
+  const cls = ['ev', course ? 'course' : '', course && k !== 'examen' ? 'hatch' : '', soonExam ? 'urgent' : '', ev.kind === 'auto' ? 'auto' : '', k === 'marge' ? 'soft' : '', o.status === 'done' ? 'done' : '',
     o.status === 'skipped' ? 'skipped' : '', isMissed(o) ? 'missed' : '', conflicts.has(o.key) ? 'conflict' : '',
     h < 36 ? 'short' : '', h < 15 ? 'tiny' : '', x.rbar ? 'rbar' : ''].filter(Boolean).join(' ');
   const style = x.rbar ? `--c:${colorOf(ev)};top:${top}px;height:${h}px`
@@ -118,7 +147,7 @@ function evBlock(x, hourH, H0, compact, conflicts) {
   const range = `${timeOf(o.start)}–${timeOf(o.end)}`;
   const subj = ev.subject && subjById(ev.subject);
   const inner = course
-    ? `${ev.courseType ? `<div class="k">${esc(ev.courseType)}</div>` : ''}<div class="t">${esc(occTitle(ev))}</div><div class="h">${range}</div>${ev.location ? `<div class="l">${esc(ev.location)}</div>` : ''}`
+    ? `${ev.courseType ? `<div class="k">${esc(ev.courseType)}</div>` : ''}<div class="t">${soonExam ? '⚑ ' : ''}${esc(occTitle(ev))}</div><div class="h">${range}</div>${ev.location ? `<div class="l">${esc(ev.location)}</div>` : ''}${subj && k !== 'examen' ? `<span class="subj" style="--s:${subj.color}"></span>` : ''}`
     : `<div class="t">${esc(occTitle(ev))}${ev.pinned ? '<span class="pin">📌</span>' : ''}</div><div class="h">${range}</div>${ev.location ? `<div class="l">${esc(ev.location)}</div>` : ''}${subj && k === 'examen' ? `<span class="subj" style="--s:${subj.color}"></span>` : ''}`;
   return `<div class="${cls}" data-key="${esc(o.key)}" style="${style}" title="${esc(occTitle(ev) + ' · ' + range + (ev.location ? ' · ' + ev.location : ''))}">${x.rbar ? '' : inner + '<div class="rs"></div>'}</div>`;
 }
@@ -151,7 +180,7 @@ function renderMonth(el) {
   const cells = Array.from({ length: 42 }, (_, i) => {
     const d = addDays(start, i), list = occ.filter(o => o.date === d), max = innerWidth <= 820 ? 3 : 4;
     return `<div class="mcell ${parseD(d).getMonth() !== D.getMonth() ? 'out' : ''} ${d === today ? 'today' : ''}" data-day="${d}"><div class="n">${parseD(d).getDate()}</div>
-      ${list.slice(0, max).map(o => `<div class="mitem" style="--c:${colorOf(o.ev)}" data-open="${esc(o.key)}"><i></i><b>${timeOf(o.start)}</b> ${esc(occTitle(o.ev))}</div>`).join('')}
+      ${list.slice(0, max).map(o => `<div class="mitem ${o.ev.kind === 'course' && kindOf(o.ev) !== 'examen' ? 'hatch' : ''}" style="--c:${colorOf(o.ev)}" data-open="${esc(o.key)}"><i></i><b>${timeOf(o.start)}</b> ${esc(occTitle(o.ev))}</div>`).join('')}
       ${list.length > max ? `<div class="mmore">+${list.length - max}</div>` : ''}</div>`;
   }).join('');
   el.innerHTML = `<div class="month">${DOW.map(x => `<div class="mh">${x}</div>`).join('')}${cells}</div>`;
@@ -163,7 +192,7 @@ function renderList(el) {
   let html = '';
   for (let i = 0; i < 21; i++) {
     const d = addDays(from, i), list = occ.filter(o => o.date === d); if (!list.length) continue;
-    html += `<div class="agenda-day ${d === today ? 'today' : ''}"><h3>${fmtDate(d, true)}</h3>${list.map(o => `<div class="row" style="--c:${colorOf(o.ev)}" data-open="${esc(o.key)}"><span class="bar"></span><span class="time">${timeOf(o.start)}–${timeOf(o.end)}</span><div class="main"><div class="t">${o.status === 'done' ? '✓ ' : ''}${esc(occTitle(o.ev))}</div><div class="s">${esc([o.ev.courseType, o.ev.location, (catById(o.ev.cat) || {}).name].filter(Boolean).join(' · '))}</div></div></div>`).join('')}</div>`;
+    html += `<div class="agenda-day ${d === today ? 'today' : ''}"><h3>${fmtDate(d, true)}</h3>${list.map(o => `<div class="row ${o.ev.kind === 'course' && kindOf(o.ev) !== 'examen' ? 'hatch' : ''}" style="--c:${colorOf(o.ev)}" data-open="${esc(o.key)}"><span class="bar"></span><span class="time">${timeOf(o.start)}–${timeOf(o.end)}</span><div class="main"><div class="t">${o.status === 'done' ? '✓ ' : ''}${esc(occTitle(o.ev))}</div><div class="s">${esc([o.ev.courseType, o.ev.location, (catById(o.ev.cat) || {}).name].filter(Boolean).join(' · '))}</div></div></div>`).join('')}</div>`;
   }
   el.innerHTML = `<div class="agenda">${html || '<div class="empty">Rien de prévu sur les 3 prochaines semaines.</div>'}</div>`;
 }

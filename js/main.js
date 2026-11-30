@@ -1,7 +1,7 @@
 // Point d'entrée : coquille de l'app (menu, barre du haut, onglets), navigation, raccourcis.
 import { S, load, commit, undo, occByKey, persist } from './store.js';
 import { esc, todayKey, weekStart, addDays, parseD, pad, ICON, fmtDate, dkey } from './util.js';
-import { renderCalendar, periodLabel, shift, initCalendarInteractions } from './calendar.js';
+import { renderCalendar, periodLabel, shift, initCalendarInteractions, urgentItems } from './calendar.js';
 import { renderToday, renderTasks, renderGoals, renderBilan, renderSettings, wirePages } from './pages.js';
 import { openTaskEditor, openGoalEditor, openHabitEditor, newEventAt } from './editors.js';
 import { organizeWeek } from './planner.js';
@@ -89,10 +89,20 @@ function renderTabbar() {
   $('fab').innerHTML = ICON.plus;
 }
 
+// bande « urgent / bientôt » au-dessus du calendrier et de la page Aujourd'hui
+function renderAlerts() {
+  let box = $('alerts');
+  if (!box) { box = document.createElement('div'); box.id = 'alerts'; view.parentNode.insertBefore(box, view); }
+  const items = ['calendar', 'today'].includes(S.ui.page) && !S.ui.hideAlerts ? urgentItems() : [];
+  const max = S.ui.allAlerts ? items.length : innerWidth <= 820 ? 2 : 4;
+  box.innerHTML = items.length ? items.slice(0, max).map(a => `<div class="al ${a.lvl}"><span class="sev">${a.lvl === 'crit' ? 'Urgent' : 'Bientôt'}</span><span class="tx">${a.html}</span><button class="btn sm ghost" data-alert='${esc(JSON.stringify(a.go))}'>Voir</button></div>`).join('')
+    + `<div class="al-foot">${items.length > max ? `<button class="btn sm ghost" data-act="alerts-all">+${items.length - max} autre${items.length - max > 1 ? 's' : ''}</button>` : S.ui.allAlerts && items.length > 2 ? '<button class="btn sm ghost" data-act="alerts-less">Réduire</button>' : ''}<button class="btn sm ghost" data-act="alerts-hide">Masquer</button></div>` : '';
+}
+
 let raf = 0;
 export function render() {
   cancelAnimationFrame(raf);
-  applyTheme(); renderSidebar(); renderTopbar(); renderTabbar();
+  applyTheme(); renderSidebar(); renderTopbar(); renderTabbar(); renderAlerts();
   const p = S.ui.page;
   ({ today: renderToday, calendar: renderCalendar, tasks: renderTasks, goals: renderGoals, bilan: renderBilan, settings: renderSettings })[p](view);
 }
@@ -125,6 +135,8 @@ document.addEventListener('click', e => {
   const v = t.closest('[data-view]'); if (v) { S.ui.view = v.dataset.view; S.ui.dayGrid = false; commit(() => { S.data.settings.view = v.dataset.view; }); return; }
   const mi = t.closest('[data-mini]'); if (mi) { S.ui.date = mi.dataset.mini; if (S.ui.page !== 'calendar') S.ui.page = 'calendar'; $('sidebar').classList.remove('open'); document.querySelector('.scrim')?.remove(); render(); return; }
   const ms = t.closest('[data-minishift]'); if (ms) { const D = parseD(S.ui.date); D.setMonth(D.getMonth() + +ms.dataset.minishift, 1); S.ui.date = dkey(D); render(); return; }
+  const al = t.closest('[data-alert]');
+  if (al) { const g = JSON.parse(al.dataset.alert); if (g.page) { go(g.page); return; } S.ui.page = 'calendar'; S.ui.view = 'day'; S.ui.dayGrid = false; if (g.day) S.ui.date = g.day; else S.ui.date = todayKey(); go('calendar'); return; }
   if (t.closest('[data-install]')) { $('sidebar').classList.remove('open'); document.querySelector('.scrim')?.remove(); install(); return; }
   if (t.closest('[data-syncnow]')) { if (syncCfg()) syncNow(); else go('settings'); return; }
   if (t.closest('.scrim')) { $('sidebar').classList.remove('open'); t.closest('.scrim').remove(); return; }
@@ -137,6 +149,9 @@ document.addEventListener('click', e => {
     else if (k === 'today') { S.ui.date = todayKey(); render(); }
     else if (k === 'organize') doOrganize(weekStart(S.ui.date));
     else if (k === 'new') newEvent();
+    else if (k === 'alerts-all') { S.ui.allAlerts = true; render(); }
+    else if (k === 'alerts-less') { S.ui.allAlerts = false; render(); }
+    else if (k === 'alerts-hide') { S.ui.hideAlerts = true; render(); toast('Alertes masquées jusqu’à la prochaine ouverture.'); }
     return;
   }
   const g = t.closest('[data-go]');
